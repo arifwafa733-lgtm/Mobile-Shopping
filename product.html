@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Products{% endblock %}
+
+{% block content %}
+
+<div class="header">
+    {% if session.role == 'ADMIN' %}
+        <h1>Product Management</h1>
+        <p>Insert, Search, Update and Delete Products</p>
+    {% else %}
+        <h1>Products</h1>
+        <p>View and Search Products</p>
+    {% endif %}
+</div>
+
+
+{% if session.role == 'ADMIN' %}
+<div class="form-box">
+
+    <h2>{{ 'Update Product' if edit_product else 'Add New Product' }}</h2>
+
+    <form method="POST">
+
+        <input type="hidden" name="product_id"
+               value="{{ edit_product[0] if edit_product else '' }}">
+
+        <div class="form-grid">
+
+            <input type="number" name="user_id" placeholder="User ID"
+                   value="{{ edit_product[1] if edit_product else '' }}" required>
+
+            <input type="text" name="product_name" placeholder="Product Name"
+                   value="{{ edit_product[2] if edit_product else '' }}" required>
+
+            <input type="text" name="color" placeholder="Color"
+                   value="{{ edit_product[3] if edit_product and edit_product[3] else '' }}">
+
+            <input type="text" name="model" placeholder="Model"
+                   value="{{ edit_product[4] if edit_product and edit_product[4] else '' }}">
+
+            <input type="number" step="0.01" name="price" placeholder="Price"
+                   value="{{ edit_product[5] if edit_product else '' }}" required>
+
+            {% if edit_product %}
+                <button type="submit" name="action" value="update" class="update-btn">
+                    Update Product
+                </button>
+                <a href="{{ url_for('product') }}" class="clear-btn">Cancel</a>
+            {% else %}
+                <button type="submit" name="action" value="add" class="add-btn">
+                    Add Product
+                </button>
+            {% endif %}
+
+        </div>
+    </form>
+</div>
+{% endif %}
+
+
+<div class="search-box">
+    <h2>Search Product</h2>
+
+    <form method="GET" class="search-form">
+        <input type="text" name="search"
+               placeholder="Search by Product Name or Model"
+               value="{{ search }}">
+
+        <button type="submit" class="search-btn">Search</button>
+        <a href="{{ url_for('product') }}" class="clear-btn">Clear</a>
+    </form>
+</div>
+
+
+<div class="table-box">
+    <h2>Product List</h2>
+
+    <table>
+        <tr>
+            <th>ID</th>
+            <th>User ID</th>
+            <th>Product Name</th>
+            <th>Color</th>
+            <th>Model</th>
+            <th>Price</th>
+            {% if session.role == 'ADMIN' %}<th>Action</th>{% endif %}
+        </tr>
+
+        {% for p in products %}
+        <tr>
+            <td>{{ p[0] }}</td>
+            <td>{{ p[1] }}</td>
+            <td>{{ p[2] }}</td>
+            <td>{{ p[3] or '' }}</td>
+            <td>{{ p[4] or '' }}</td>
+            <td>{{ p[5] }}</td>
+
+            {% if session.role == 'ADMIN' %}
+            <td>
+                <a href="{{ url_for('product', edit=p[0]) }}" class="edit-btn">Edit</a>
+
+                <form method="POST" class="action-form"
+                      onsubmit="return confirm('Delete this product?');">
+                    <input type="hidden" name="product_id" value="{{ p[0] }}">
+                    <button type="submit" name="action" value="delete" class="delete-btn">
+                        Delete
+                    </button>
+                </form>
+            </td>
+            {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+            <td colspan="{{ 7 if session.role == 'ADMIN' else 6 }}" style="text-align:center;">
+                No Products Found
+            </td>
+        </tr>
+        {% endfor %}
+    </table>
+</div>
+
+{% endblock %}
