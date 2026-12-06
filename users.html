@@ -1,0 +1,274 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>User Management</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 30px;
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 1100px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.08);
+        }
+
+        h1 {
+            color: #1e40af;
+            margin-bottom: 8px;
+        }
+
+        .subtitle {
+            color: #64748b;
+            margin-bottom: 25px;
+        }
+
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+
+        input, select {
+            padding: 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            width: 100%;
+        }
+
+        .search-form {
+            display: flex;
+            gap: 8px;
+            max-width: 350px;
+        }
+
+        button, .back {
+            border: none;
+            padding: 10px 16px;
+            border-radius: 6px;
+            color: white;
+            background: #2563eb;
+            cursor: pointer;
+            text-decoration: none;
+            font-size: 14px;
+        }
+
+        button:hover, .back:hover {
+            background: #1d4ed8;
+        }
+
+        .table-wrapper {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 15px;
+        }
+
+        th, td {
+            padding: 13px;
+            text-align: left;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        th {
+            background: #1e40af;
+            color: white;
+        }
+
+        tr:hover {
+            background: #f8fafc;
+        }
+
+        .user-form {
+            display: flex;
+            gap: 8px;
+            min-width: 450px;
+        }
+
+        .save {
+            background: #16a34a;
+        }
+
+        .save:hover {
+            background: #15803d;
+        }
+
+        .role {
+            font-weight: bold;
+        }
+
+        .admin {
+            color: #dc2626;
+        }
+
+        .employee {
+            color: #2563eb;
+        }
+
+        .customer {
+            color: #16a34a;
+        }
+
+        .message {
+            padding: 12px;
+            margin-bottom: 15px;
+            background: #dcfce7;
+            color: #166534;
+            border-radius: 6px;
+        }
+
+        @media(max-width: 600px) {
+            body {
+                padding: 10px;
+            }
+
+            .container {
+                padding: 15px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>User Management</h1>
+    <p class="subtitle">Manage user roles and passwords</p>
+
+    <div class="top-bar">
+
+        <a class="back" href="{{ url_for('dashboard') }}">
+            Back to Dashboard
+        </a>
+
+        <form class="search-form" method="GET">
+            <input
+                type="text"
+                name="search"
+                placeholder="Search username..."
+                value="{{ search or '' }}"
+            >
+            <button type="submit">Search</button>
+        </form>
+
+    </div>
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            {% for message in messages %}
+                <div class="message">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <div class="table-wrapper">
+
+        <table>
+
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Username</th>
+                    <th>Phone</th>
+                    <th>Current Role</th>
+                    <th>New Role</th>
+                    <th>New Password</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                {% for user in users %}
+
+                <tr>
+                    <td>{{ user[0] }}</td>
+                    <td>{{ user[1] }}</td>
+                    <td>{{ user[2] or '-' }}</td>
+
+                    <td class="role
+                        {% if user[3] == 'ADMIN' %}admin
+                        {% elif user[3] == 'EMPLOYEE' %}employee
+                        {% else %}customer{% endif %}">
+                        {{ user[3] }}
+                    </td>
+
+                    <td colspan="3">
+
+                        <form method="POST" class="user-form">
+
+                            <input type="hidden"
+                                   name="user_id"
+                                   value="{{ user[0] }}">
+
+                            <select name="user_role" required>
+                                <option value="ADMIN"
+                                    {% if user[3] == 'ADMIN' %}selected{% endif %}>
+                                    ADMIN
+                                </option>
+
+                                <option value="EMPLOYEE"
+                                    {% if user[3] == 'EMPLOYEE' %}selected{% endif %}>
+                                    EMPLOYEE
+                                </option>
+
+                                <option value="CUSTOMER"
+                                    {% if user[3] == 'CUSTOMER' %}selected{% endif %}>
+                                    CUSTOMER
+                                </option>
+                            </select>
+
+                            <input
+                                type="password"
+                                name="password"
+                                placeholder="New password (optional)"
+                            >
+
+                            <button type="submit" class="save">
+                                Save
+                            </button>
+
+                        </form>
+
+                    </td>
+                </tr>
+
+                {% else %}
+
+                <tr>
+                    <td colspan="7">No users found.</td>
+                </tr>
+
+                {% endfor %}
+
+            </tbody>
+
+        </table>
+
+    </div>
+
+</div>
+
+</body>
+</html>
