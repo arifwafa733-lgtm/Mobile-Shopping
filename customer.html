@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Customers{% endblock %}
+
+{% block content %}
+
+<div class="header">
+    {% if session.role == 'ADMIN' %}
+        <h1>Customer Management</h1>
+        <p>Add, Search, Update and Delete Customers</p>
+    {% else %}
+        <h1>Customers</h1>
+        <p>View and Search Customers (view only)</p>
+    {% endif %}
+</div>
+
+
+{% if session.role == 'ADMIN' %}
+<div class="form-box">
+
+    <h2>{{ 'Update Customer' if edit_customer else 'Add New Customer' }}</h2>
+
+    <form method="POST">
+
+        <input type="hidden" name="customer_id"
+               value="{{ edit_customer[0] if edit_customer else '' }}">
+
+        <div class="form-grid">
+
+            <select name="user_id" required>
+                <option value="">-- Select User --</option>
+                {% for u in user_list %}
+                <option value="{{ u[0] }}"
+                    {% if edit_customer and edit_customer[1] == u[0] %}selected{% endif %}>
+                    {{ u[0] }} - {{ u[1] }}
+                </option>
+                {% endfor %}
+            </select>
+
+            <input type="text" name="customer_name" placeholder="Customer Name"
+                   value="{{ edit_customer[2] if edit_customer else '' }}" required>
+
+            <input type="text" name="phone" placeholder="Phone"
+                   value="{{ edit_customer[3] if edit_customer and edit_customer[3] else '' }}">
+
+            <input type="text" name="address" placeholder="Address"
+                   value="{{ edit_customer[4] if edit_customer and edit_customer[4] else '' }}">
+
+            {% if edit_customer %}
+                <button type="submit" name="action" value="update" class="update-btn">
+                    Update Customer
+                </button>
+                <a href="{{ url_for('customers') }}" class="clear-btn">Cancel</a>
+            {% else %}
+                <button type="submit" name="action" value="add" class="add-btn">
+                    Add Customer
+                </button>
+            {% endif %}
+
+        </div>
+    </form>
+</div>
+{% endif %}
+
+
+<div class="search-box">
+    <h2>Search Customer</h2>
+
+    <form method="GET" class="search-form">
+        <input type="text" name="search" placeholder="Search by Name or Phone"
+               value="{{ search }}">
+        <button type="submit" class="search-btn">Search</button>
+        <a href="{{ url_for('customers') }}" class="clear-btn">Clear</a>
+    </form>
+</div>
+
+
+<div class="table-box">
+    <h2>Customer List</h2>
+
+    <table>
+        <tr>
+            <th>ID</th>
+            <th>User ID</th>
+            <th>Name</th>
+            <th>Phone</th>
+            <th>Address</th>
+            {% if session.role == 'ADMIN' %}<th>Action</th>{% endif %}
+        </tr>
+
+        {% for c in customers %}
+        <tr>
+            <td>{{ c[0] }}</td>
+            <td>{{ c[1] }}</td>
+            <td>{{ c[2] }}</td>
+            <td>{{ c[3] or '' }}</td>
+            <td>{{ c[4] or '' }}</td>
+
+            {% if session.role == 'ADMIN' %}
+            <td>
+                <a href="{{ url_for('customers', edit=c[0]) }}" class="edit-btn">Edit</a>
+
+                <form method="POST" class="action-form"
+                      onsubmit="return confirm('Delete this customer?');">
+                    <input type="hidden" name="customer_id" value="{{ c[0] }}">
+                    <button type="submit" name="action" value="delete" class="delete-btn">
+                        Delete
+                    </button>
+                </form>
+            </td>
+            {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+            <td colspan="{{ 6 if session.role == 'ADMIN' else 5 }}" style="text-align:center;">
+                No Customers Found
+            </td>
+        </tr>
+        {% endfor %}
+    </table>
+</div>
+
+{% endblock %}
