@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Employees{% endblock %}
+
+{% block content %}
+
+<div class="header">
+    {% if session.role == 'ADMIN' %}
+        <h1>Employee Management</h1>
+        <p>Add, Update and Delete Employees</p>
+    {% else %}
+        <h1>Employees</h1>
+        <p>View Employees (view only)</p>
+    {% endif %}
+</div>
+
+
+{% if session.role == 'ADMIN' %}
+<div class="form-box">
+
+    <h2>{{ 'Update Employee' if edit_employee else 'Add New Employee' }}</h2>
+
+    <form method="POST">
+        <div class="form-grid">
+
+            <input type="number" name="employee_id" placeholder="Employee ID"
+                   value="{{ edit_employee[0] if edit_employee else '' }}"
+                   {% if edit_employee %}readonly{% endif %} required>
+
+            <input type="text" name="employee_name" placeholder="Employee Name"
+                   value="{{ edit_employee[1] if edit_employee else '' }}" required>
+
+            <input type="text" name="e_phone" placeholder="Phone"
+                   value="{{ edit_employee[2] if edit_employee and edit_employee[2] else '' }}">
+
+            <input type="number" step="0.01" name="e_salary" placeholder="Salary"
+                   value="{{ edit_employee[3] if edit_employee and edit_employee[3] is not none else '' }}">
+
+            {% if edit_employee %}
+                <button type="submit" name="action" value="update" class="update-btn">
+                    Update Employee
+                </button>
+                <a href="{{ url_for('employees') }}" class="clear-btn">Cancel</a>
+            {% else %}
+                <button type="submit" name="action" value="add" class="add-btn">
+                    Add Employee
+                </button>
+            {% endif %}
+
+        </div>
+    </form>
+</div>
+{% endif %}
+
+
+<div class="table-box">
+    <h2>Employee List</h2>
+
+    <table>
+        <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Phone</th>
+            <th>Salary</th>
+            {% if session.role == 'ADMIN' %}<th>Action</th>{% endif %}
+        </tr>
+
+        {% for e in employees %}
+        <tr>
+            <td>{{ e[0] }}</td>
+            <td>{{ e[1] }}</td>
+            <td>{{ e[2] or '' }}</td>
+            <td>{{ e[3] if e[3] is not none else '' }}</td>
+
+            {% if session.role == 'ADMIN' %}
+            <td>
+                <a href="{{ url_for('employees', edit=e[0]) }}" class="edit-btn">Edit</a>
+
+                <form method="POST" action="{{ url_for('delete_employee', eid=e[0]) }}"
+                      class="action-form"
+                      onsubmit="return confirm('Delete this employee?');">
+                    <button type="submit" class="delete-btn">Delete</button>
+                </form>
+            </td>
+            {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+            <td colspan="{{ 5 if session.role == 'ADMIN' else 4 }}" style="text-align:center;">
+                No Employees Found
+            </td>
+        </tr>
+        {% endfor %}
+    </table>
+</div>
+
+{% endblock %}
