@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Stock{% endblock %}
+
+{% block content %}
+
+<div class="header">
+    {% if session.role == 'ADMIN' %}
+        <h1>Stock Management</h1>
+        <p>Add, Search, Update and Delete Stock</p>
+    {% else %}
+        <h1>Stock</h1>
+        <p>View and Search Stock (view only)</p>
+    {% endif %}
+</div>
+
+
+{% if session.role == 'ADMIN' %}
+<div class="form-box">
+
+    <h2>{{ 'Update Stock' if edit_stock else 'Add Stock' }}</h2>
+
+    <form method="POST">
+        <div class="form-grid">
+
+            <input type="number" name="stock_id" placeholder="Stock ID"
+                   value="{{ edit_stock[0] if edit_stock else '' }}"
+                   {% if edit_stock %}readonly{% endif %} required>
+
+            <select name="product_id" required>
+                <option value="">-- Select Product --</option>
+                {% for p in product_list %}
+                <option value="{{ p[0] }}"
+                    {% if edit_stock and edit_stock[1] == p[0] %}selected{% endif %}>
+                    {{ p[0] }} - {{ p[1] }}
+                </option>
+                {% endfor %}
+            </select>
+
+            <input type="number" name="quantity" min="0" placeholder="Quantity"
+                   value="{{ edit_stock[2] if edit_stock else '' }}" required>
+
+            {% if edit_stock %}
+                <button type="submit" name="action" value="update" class="update-btn">
+                    Update Stock
+                </button>
+                <a href="{{ url_for('stock') }}" class="clear-btn">Cancel</a>
+            {% else %}
+                <button type="submit" name="action" value="add" class="add-btn">
+                    Add Stock
+                </button>
+            {% endif %}
+
+        </div>
+    </form>
+</div>
+{% endif %}
+
+
+<div class="search-box">
+    <h2>Search Stock</h2>
+
+    <form method="GET" class="search-form">
+        <input type="text" name="search" placeholder="Search by Product Name"
+               value="{{ search }}">
+        <button type="submit" class="search-btn">Search</button>
+        <a href="{{ url_for('stock') }}" class="clear-btn">Clear</a>
+    </form>
+</div>
+
+
+<div class="table-box">
+    <h2>Stock List</h2>
+
+    <table>
+        <tr>
+            <th>Stock ID</th>
+            <th>Product ID</th>
+            <th>Product Name</th>
+            <th>Quantity</th>
+            {% if session.role == 'ADMIN' %}<th>Action</th>{% endif %}
+        </tr>
+
+        {% for s in stocks %}
+        <tr>
+            <td>{{ s[0] }}</td>
+            <td>{{ s[1] }}</td>
+            <td>{{ s[2] }}</td>
+            <td>{{ s[3] }}</td>
+
+            {% if session.role == 'ADMIN' %}
+            <td>
+                <a href="{{ url_for('stock', edit=s[0]) }}" class="edit-btn">Edit</a>
+
+                <form method="POST" class="action-form"
+                      onsubmit="return confirm('Delete this stock record?');">
+                    <input type="hidden" name="stock_id" value="{{ s[0] }}">
+                    <button type="submit" name="action" value="delete" class="delete-btn">
+                        Delete
+                    </button>
+                </form>
+            </td>
+            {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+            <td colspan="{{ 5 if session.role == 'ADMIN' else 4 }}" style="text-align:center;">
+                No Stock Found
+            </td>
+        </tr>
+        {% endfor %}
+    </table>
+</div>
+
+{% endblock %}
