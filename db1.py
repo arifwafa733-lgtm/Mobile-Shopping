@@ -1,49 +1,43 @@
-import os
+
 import oracledb
 
-# ---------- Thick mode (Oracle Instant Client) ----------
-INSTANT_CLIENT_DIR = r"C:\oracle\instantclient_23_26"
-
-if not os.path.isfile(os.path.join(INSTANT_CLIENT_DIR, "oci.dll")):
-    raise RuntimeError(f"oci.dll not found in: {INSTANT_CLIENT_DIR}")
-
-# Must run once, before any connection or pool is created
-oracledb.init_oracle_client(lib_dir=INSTANT_CLIENT_DIR)
-
-# ---------- Connection info ----------
-USER = "arif"
-PASSWORD = "arif123"
-DSN = "localhost:1521/orclpdb"   # use "localhost:1521/orcl" if your tables are in the CDB
-
-_pool = None
-
-
-def _get_pool():
-    global _pool
-    if _pool is None:
-        _pool = oracledb.create_pool(
-            user=USER,
-            password=PASSWORD,
-            dsn=DSN,
-            min=1,
-            max=5,
-            increment=1,
-        )
-    return _pool
-
+DB_USER = "Ahmad"
+DB_PASSWORD = "1212"
+DB_HOST = "localhost"
+DB_PORT = 1539
+DB_SERVICE = "orclpdb"
 
 def get_connection():
-    """Return one connection from the pool."""
-    return _get_pool().acquire()
+    try:
+        connection = oracledb.connect(
+            user=DB_USER,
+            password=DB_PASSWORD,
+            dsn=f"{DB_HOST}:{DB_PORT}/{DB_SERVICE}"
+        )
+        return connection
+
+    except oracledb.Error as error:
+        print("Database connection failed:", error)
+        return None
 
 
 if __name__ == "__main__":
-    # Quick test: py -3.13 db1.py
-    try:
-        with get_connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 'Connected!' FROM dual")
-                print(cur.fetchone()[0])
-            print("Oracle version:", conn.version)
-    except oracledb.DatabaseError as e:
-        print("Database error:", e)
+    conn = get_connection()
+
+    if conn:
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT
+                SYS_CONTEXT('USERENV', 'DB_NAME'),
+                SYS_CONTEXT('USERENV', 'SERVICE_NAME')
+            FROM dual
+        """)
+
+        result = cursor.fetchone()
+        print("Database Name:", result[0])
+        print("Service Name:", result[1])
+
+        cursor.close()
+        conn.close()
+        print("Connection closed.")
