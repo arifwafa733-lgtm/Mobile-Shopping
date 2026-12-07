@@ -1,6 +1,7 @@
 from functools import wraps
 from datetime import date
 import oracledb
+from db1 import get_connection
 
 from flask import (
     Flask, render_template, request, redirect,
@@ -42,6 +43,8 @@ def permission_required(section):
 
 def query(sql, params=None, fetch=False):
     conn = get_connection()
+    if conn is None:
+        raise RuntimeError("Oracle database connection is unavailable. Check db1.py.")
     cursor = conn.cursor()
     try:
         cursor.execute(sql, params or {})
@@ -170,15 +173,33 @@ def login():
             return render_template("login.html")
 
         rows = query("""
-            SELECT USER_ID, USERNAME, PASSWORD, USER_ROLE
+            SELECT USER_ID, USERNAME, PASSWORD, USER_RULE
             FROM USERS
             WHERE UPPER(USERNAME) = UPPER(:username)
         """, {"username": username}, fetch=True)
 
         user = rows[0] if rows else None
 
-        if user and check_password_hash(user[2], password):
-            db_role = (user[3] or "").upper()
+        # Existing rows may contain plain-text passwords. Accept those once,
+        # then immediately replace them with a secure Werkzeug password hash.
+        stored_password = user[2] if user else ""
+        if stored_password.startswith(("pbkdf2:", "scrypt:")):
+            password_ok = check_password_hash(stored_password, password)
+        else:
+            password_ok = bool(user) and stored_password == password
+
+        if user and password_ok:
+            db_role = (user[3] or "").strip().upper()
+            # Correct the old spelling used in one existing database row.
+            if db_role == "ADMAIN":
+                db_role = "ADMIN"
+                query("UPDATE USERS SET USER_RULE = :role WHERE USER_ID = :user_id",
+                      {"role": db_role, "user_id": user[0]})
+
+            # Upgrade a legacy plain-text password after successful login.
+            if not stored_password.startswith(("pbkdf2:", "scrypt:")):
+                query("UPDATE USERS SET PASSWORD = :password WHERE USER_ID = :user_id",
+                      {"password": generate_password_hash(password), "user_id": user[0]})
 
             # selected login type must match the role stored in database
             if db_role != selected_role:
@@ -435,23 +456,19 @@ def stock():
 @view_or_admin("orders")
 def orders():
     if request.method == "POST":
-
         action = request.form.get("action")
 
         try:
             if action == "add":
                 query("""
                     INSERT INTO ORDERS
-                    (ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID, ORDER_DATE, STATUS)
-                    VALUES (:oid, :cid, :amount, :eid, :order_date, :status)
+                    (ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID)
+                    VALUES (:oid, :cid, :amount, :eid)
                 """, {
                     "oid": int(request.form["order_id"]),
                     "cid": int(request.form["customer_id"]),
                     "amount": float(request.form["total_amount"]),
                     "eid": int(request.form["employee_id"]),
-                    "order_date": date.fromisoformat(request.form["order_date"])
-                    if request.form.get("order_date") else None,
-                    "status": request.form.get("status"),
                 })
                 flash("Order added successfully.")
 
@@ -460,17 +477,12 @@ def orders():
                     UPDATE ORDERS
                     SET CUSTOMER_ID = :cid,
                         TOTAL_AMOUNT = :amount,
-                        EMPLOYEE_ID = :eid,
-                        ORDER_DATE = :order_date,
-                        STATUS = :status
+                        EMPLOYEE_ID = :eid
                     WHERE ORDER_ID = :oid
                 """, {
                     "cid": int(request.form["customer_id"]),
                     "amount": float(request.form["total_amount"]),
                     "eid": int(request.form["employee_id"]),
-                    "order_date": date.fromisoformat(request.form["order_date"])
-                    if request.form.get("order_date") else None,
-                    "status": request.form.get("status"),
                     "oid": int(request.form["order_id"]),
                 })
                 flash("Order updated successfully.")
@@ -481,6 +493,8 @@ def orders():
                     {"oid": int(request.form["order_id"])}
                 )
                 flash("Order deleted successfully.")
+            else:
+                flash("Invalid order action.")
 
         except (ValueError, KeyError):
             flash(INVALID_INPUT)
@@ -489,21 +503,19 @@ def orders():
 
         return redirect(url_for("orders"))
 
-    # SEARCH
+    # Search by Order ID or Customer ID
     search = request.args.get("search", "").strip()
 
-    if search:
+    if search.isdigit():
         rows = query("""
-            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT,
-                   EMPLOYEE_ID, ORDER_DATE, STATUS
+            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID
             FROM ORDERS
-            WHERE LOWER(STATUS) LIKE LOWER(:search)
+            WHERE ORDER_ID = :search OR CUSTOMER_ID = :search
             ORDER BY ORDER_ID
-        """, {"search": f"%{search}%"}, fetch=True)
+        """, {"search": int(search)}, fetch=True)
     else:
         rows = query("""
-            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT,
-                   EMPLOYEE_ID, ORDER_DATE, STATUS
+            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID
             FROM ORDERS
             ORDER BY ORDER_ID
         """, fetch=True)
@@ -517,15 +529,15 @@ def orders():
         fetch=True
     )
 
-    # EDIT
+    # Edit an existing order (ADMIN only)
     edit_order = None
     edit_id = request.args.get("edit")
 
     if edit_id and edit_id.isdigit() and session.get("role") == "ADMIN":
         result = query("""
-            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT,
-                   EMPLOYEE_ID, ORDER_DATE, STATUS
-            FROM ORDERS WHERE ORDER_ID = :oid
+            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID
+            FROM ORDERS
+            WHERE ORDER_ID = :oid
         """, {"oid": int(edit_id)}, fetch=True)
         if result:
             edit_order = result[0]
@@ -571,7 +583,7 @@ def users():
                     )[0][0]
 
                     query("""
-                        INSERT INTO USERS (USER_ID, USERNAME, PASSWORD, PHONE, USER_ROLE)
+                        INSERT INTO USERS (USER_ID, USERNAME, PASSWORD, PHONE, USER_RULE)
                         VALUES (:id, :u, :p, :ph, :r)
                     """, {
                         "id": new_id,
@@ -608,7 +620,7 @@ def users():
             if password:
                 query("""
                     UPDATE USERS
-                    SET USER_ROLE = :role, PASSWORD = :password
+                    SET USER_RULE = :role, PASSWORD = :password
                     WHERE USER_ID = :user_id
                 """, {
                     "role": role,
@@ -617,7 +629,7 @@ def users():
                 })
             else:
                 query(
-                    "UPDATE USERS SET USER_ROLE = :role WHERE USER_ID = :user_id",
+                    "UPDATE USERS SET USER_RULE = :role WHERE USER_ID = :user_id",
                     {"role": role, "user_id": user_id}
                 )
 
@@ -634,14 +646,14 @@ def users():
 
     if search:
         rows = query("""
-            SELECT USER_ID, USERNAME, PHONE, USER_ROLE
+            SELECT USER_ID, USERNAME, PHONE, USER_RULE
             FROM USERS
             WHERE LOWER(USERNAME) LIKE LOWER(:search)
             ORDER BY USER_ID
         """, {"search": f"%{search}%"}, fetch=True)
     else:
         rows = query("""
-            SELECT USER_ID, USERNAME, PHONE, USER_ROLE
+            SELECT USER_ID, USERNAME, PHONE, USER_RULE
             FROM USERS ORDER BY USER_ID
         """, fetch=True)
 
