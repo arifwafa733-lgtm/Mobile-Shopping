@@ -1,7 +1,6 @@
 from functools import wraps
 from datetime import date
 import oracledb
-from db1 import get_connection
 
 from flask import (
     Flask, render_template, request, redirect,
@@ -43,8 +42,6 @@ def permission_required(section):
 
 def query(sql, params=None, fetch=False):
     conn = get_connection()
-    if conn is None:
-        raise RuntimeError("Oracle database connection is unavailable. Check db1.py.")
     cursor = conn.cursor()
     try:
         cursor.execute(sql, params or {})
@@ -173,33 +170,15 @@ def login():
             return render_template("login.html")
 
         rows = query("""
-            SELECT USER_ID, USERNAME, PASSWORD, USER_RULE
+            SELECT USER_ID, USERNAME, PASSWORD, USER_ROLE
             FROM USERS
             WHERE UPPER(USERNAME) = UPPER(:username)
         """, {"username": username}, fetch=True)
 
         user = rows[0] if rows else None
 
-        # Existing rows may contain plain-text passwords. Accept those once,
-        # then immediately replace them with a secure Werkzeug password hash.
-        stored_password = user[2] if user else ""
-        if stored_password.startswith(("pbkdf2:", "scrypt:")):
-            password_ok = check_password_hash(stored_password, password)
-        else:
-            password_ok = bool(user) and stored_password == password
-
-        if user and password_ok:
-            db_role = (user[3] or "").strip().upper()
-            # Correct the old spelling used in one existing database row.
-            if db_role == "ADMAIN":
-                db_role = "ADMIN"
-                query("UPDATE USERS SET USER_RULE = :role WHERE USER_ID = :user_id",
-                      {"role": db_role, "user_id": user[0]})
-
-            # Upgrade a legacy plain-text password after successful login.
-            if not stored_password.startswith(("pbkdf2:", "scrypt:")):
-                query("UPDATE USERS SET PASSWORD = :password WHERE USER_ID = :user_id",
-                      {"password": generate_password_hash(password), "user_id": user[0]})
+        if user and check_password_hash(user[2], password):
+            db_role = (user[3] or "").upper()
 
             # selected login type must match the role stored in database
             if db_role != selected_role:
@@ -452,37 +431,72 @@ def stock():
 
 # ---------------- ORDERS ----------------
 
+def parse_order_date(value, old_date=None):
+    """Return a date. Past dates are not allowed.
+    On update, an unchanged old date is accepted (so status can still
+    be edited on older orders)."""
+    if not value:
+        return None
+    d = date.fromisoformat(value)
+    if d < date.today():
+        if old_date is not None and d == old_date:
+            return d
+        raise PastDateError()
+    return d
+
+
+class PastDateError(Exception):
+    pass
+
+
 @app.route("/orders", methods=["GET", "POST"])
 @view_or_admin("orders")
 def orders():
     if request.method == "POST":
+
         action = request.form.get("action")
 
         try:
             if action == "add":
                 query("""
                     INSERT INTO ORDERS
-                    (ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID)
-                    VALUES (:oid, :cid, :amount, :eid)
+                    (ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID, ORDER_DATE, STATUS)
+                    VALUES (:oid, :cid, :amount, :eid, :order_date, :status)
                 """, {
                     "oid": int(request.form["order_id"]),
                     "cid": int(request.form["customer_id"]),
                     "amount": float(request.form["total_amount"]),
                     "eid": int(request.form["employee_id"]),
+                    "order_date": parse_order_date(request.form.get("order_date")),
+                    "status": request.form.get("status"),
                 })
                 flash("Order added successfully.")
 
             elif action == "update":
+                old = query(
+                    "SELECT ORDER_DATE FROM ORDERS WHERE ORDER_ID = :oid",
+                    {"oid": int(request.form["order_id"])}, fetch=True
+                )
+                old_date = None
+                if old and old[0][0]:
+                    old_date = old[0][0]
+                    if hasattr(old_date, "date"):
+                        old_date = old_date.date()
                 query("""
                     UPDATE ORDERS
                     SET CUSTOMER_ID = :cid,
                         TOTAL_AMOUNT = :amount,
-                        EMPLOYEE_ID = :eid
+                        EMPLOYEE_ID = :eid,
+                        ORDER_DATE = :order_date,
+                        STATUS = :status
                     WHERE ORDER_ID = :oid
                 """, {
                     "cid": int(request.form["customer_id"]),
                     "amount": float(request.form["total_amount"]),
                     "eid": int(request.form["employee_id"]),
+                    "order_date": parse_order_date(
+                        request.form.get("order_date"), old_date),
+                    "status": request.form.get("status"),
                     "oid": int(request.form["order_id"]),
                 })
                 flash("Order updated successfully.")
@@ -493,9 +507,9 @@ def orders():
                     {"oid": int(request.form["order_id"])}
                 )
                 flash("Order deleted successfully.")
-            else:
-                flash("Invalid order action.")
 
+        except PastDateError:
+            flash("Order date cannot be an old date. Choose today or a future date.")
         except (ValueError, KeyError):
             flash(INVALID_INPUT)
         except oracledb.Error as e:
@@ -503,19 +517,21 @@ def orders():
 
         return redirect(url_for("orders"))
 
-    # Search by Order ID or Customer ID
+    # SEARCH
     search = request.args.get("search", "").strip()
 
-    if search.isdigit():
+    if search:
         rows = query("""
-            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID
+            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT,
+                   EMPLOYEE_ID, ORDER_DATE, STATUS
             FROM ORDERS
-            WHERE ORDER_ID = :search OR CUSTOMER_ID = :search
+            WHERE LOWER(STATUS) LIKE LOWER(:search)
             ORDER BY ORDER_ID
-        """, {"search": int(search)}, fetch=True)
+        """, {"search": f"%{search}%"}, fetch=True)
     else:
         rows = query("""
-            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID
+            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT,
+                   EMPLOYEE_ID, ORDER_DATE, STATUS
             FROM ORDERS
             ORDER BY ORDER_ID
         """, fetch=True)
@@ -529,15 +545,15 @@ def orders():
         fetch=True
     )
 
-    # Edit an existing order (ADMIN only)
+    # EDIT
     edit_order = None
     edit_id = request.args.get("edit")
 
     if edit_id and edit_id.isdigit() and session.get("role") == "ADMIN":
         result = query("""
-            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT, EMPLOYEE_ID
-            FROM ORDERS
-            WHERE ORDER_ID = :oid
+            SELECT ORDER_ID, CUSTOMER_ID, TOTAL_AMOUNT,
+                   EMPLOYEE_ID, ORDER_DATE, STATUS
+            FROM ORDERS WHERE ORDER_ID = :oid
         """, {"oid": int(edit_id)}, fetch=True)
         if result:
             edit_order = result[0]
@@ -549,6 +565,7 @@ def orders():
         employee_list=employee_list,
         edit_order=edit_order,
         search=search,
+        today=date.today().isoformat(),
     )
 
 
@@ -583,7 +600,7 @@ def users():
                     )[0][0]
 
                     query("""
-                        INSERT INTO USERS (USER_ID, USERNAME, PASSWORD, PHONE, USER_RULE)
+                        INSERT INTO USERS (USER_ID, USERNAME, PASSWORD, PHONE, USER_ROLE)
                         VALUES (:id, :u, :p, :ph, :r)
                     """, {
                         "id": new_id,
@@ -608,30 +625,51 @@ def users():
 
                 return redirect(url_for("users"))
 
-            # ---------- UPDATE ROLE / PASSWORD ----------
+            # ---------- UPDATE USERNAME / ROLE / PASSWORD ----------
             user_id = int(request.form["user_id"])
+            new_username = request.form.get("username", "").strip()
             role = request.form["user_role"]
             password = request.form.get("password", "").strip()
+
+            if not new_username:
+                flash("Username cannot be empty.")
+                return redirect(url_for("users"))
 
             if role not in VALID_ROLES:
                 flash("Invalid user role.")
                 return redirect(url_for("users"))
 
+            if query(
+                "SELECT USER_ID FROM USERS "
+                "WHERE UPPER(USERNAME) = UPPER(:u) AND USER_ID <> :id",
+                {"u": new_username, "id": user_id}, fetch=True
+            ):
+                flash("This username already exists.")
+                return redirect(url_for("users"))
+
             if password:
                 query("""
                     UPDATE USERS
-                    SET USER_RULE = :role, PASSWORD = :password
+                    SET USERNAME = :username, USER_ROLE = :role,
+                        PASSWORD = :password
                     WHERE USER_ID = :user_id
                 """, {
+                    "username": new_username,
                     "role": role,
                     "password": generate_password_hash(password),
                     "user_id": user_id,
                 })
             else:
-                query(
-                    "UPDATE USERS SET USER_RULE = :role WHERE USER_ID = :user_id",
-                    {"role": role, "user_id": user_id}
-                )
+                query("""
+                    UPDATE USERS
+                    SET USERNAME = :username, USER_ROLE = :role
+                    WHERE USER_ID = :user_id
+                """, {"username": new_username, "role": role,
+                      "user_id": user_id})
+
+            # keep the session name correct if admin renamed own account
+            if user_id == int(session.get("user_id")):
+                session["username"] = new_username
 
             flash("User updated successfully.")
 
@@ -646,14 +684,14 @@ def users():
 
     if search:
         rows = query("""
-            SELECT USER_ID, USERNAME, PHONE, USER_RULE
+            SELECT USER_ID, USERNAME, PHONE, USER_ROLE
             FROM USERS
             WHERE LOWER(USERNAME) LIKE LOWER(:search)
             ORDER BY USER_ID
         """, {"search": f"%{search}%"}, fetch=True)
     else:
         rows = query("""
-            SELECT USER_ID, USERNAME, PHONE, USER_RULE
+            SELECT USER_ID, USERNAME, PHONE, USER_ROLE
             FROM USERS ORDER BY USER_ID
         """, fetch=True)
 
@@ -767,28 +805,42 @@ def customers():
 
         try:
             if action == "add":
-                insert_with_id(
-                    "CUSTOMER", "CUSTOMER_ID",
-                    ["USER_ID", "CUSTOMER_NAME", "C_PHONE", "C_ADDRESS"],
-                    {
-                        "user_id": int(request.form["user_id"]),
-                        "customer_name": request.form["customer_name"],
-                        "c_phone": request.form.get("phone"),
-                        "c_address": request.form.get("address"),
-                    },
-                )
+                customer_id = int(request.form["customer_id"])
+                params = {
+                    "customer_id": customer_id,
+                    # no user box: default = logged-in ADMIN
+                    "user_id": int(session["user_id"]),
+                    "customer_name": request.form["customer_name"],
+                    "c_phone": request.form.get("phone"),
+                    "c_address": request.form.get("address"),
+                }
+                try:
+                    query("""
+                        INSERT INTO CUSTOMER
+                        (CUSTOMER_ID, USER_ID, CUSTOMER_NAME, C_PHONE, C_ADDRESS)
+                        VALUES (:customer_id, :user_id, :customer_name,
+                                :c_phone, :c_address)
+                    """, params)
+                except oracledb.DatabaseError as e:
+                    # identity column: let Oracle generate the ID itself
+                    if "ORA-32795" not in str(e):
+                        raise
+                    params.pop("customer_id")
+                    query("""
+                        INSERT INTO CUSTOMER
+                        (USER_ID, CUSTOMER_NAME, C_PHONE, C_ADDRESS)
+                        VALUES (:user_id, :customer_name, :c_phone, :c_address)
+                    """, params)
                 flash("Customer added successfully.")
 
             elif action == "update":
                 query("""
                     UPDATE CUSTOMER
-                    SET USER_ID = :user_id,
-                        CUSTOMER_NAME = :name,
+                    SET CUSTOMER_NAME = :name,
                         C_PHONE = :phone,
                         C_ADDRESS = :address
                     WHERE CUSTOMER_ID = :customer_id
                 """, {
-                    "user_id": int(request.form["user_id"]),
                     "name": request.form["customer_name"],
                     "phone": request.form.get("phone"),
                     "address": request.form.get("address"),
@@ -837,17 +889,11 @@ def customers():
         if result:
             edit_customer = result[0]
 
-    user_list = query(
-        "SELECT USER_ID, USERNAME FROM USERS ORDER BY USER_ID",
-        fetch=True
-    )
-
     return render_template(
         "customer.html",
         customers=rows,
         edit_customer=edit_customer,
         search=search,
-        user_list=user_list,
     )
 
 
